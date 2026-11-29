@@ -1,0 +1,23 @@
+[package]
+name = "topxui-platform"
+description = "The macOS, Windows and web shells of topxui: windows, input and the three threads"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+pollster.workspace = true
+raw-window-handle.workspace = true
+topxui.workspace = true
+topxui-render.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-foundation.workspace = true
+
+[lints]
+workspace = true

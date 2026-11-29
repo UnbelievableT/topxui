@@ -1,0 +1,15 @@
+[package]
+name = "hello"
+description = "The first topxui window: springs, layers, blur and a busy app thread"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+topxui.workspace = true
+topxui-platform.workspace = true
+
+[lints]
+workspace = true
