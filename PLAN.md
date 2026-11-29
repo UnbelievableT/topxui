@@ -2,7 +2,9 @@
 
 ## What topxui is
 
-topxui is TopxAI's own UI framework, written in Rust. It draws TopxAI Desktop: its components and styles are TopxAI Desktop's, and its themes are the desktop's three themes. It replaces Electron and the React renderer in TopxAI Desktop on macOS and Windows, and the React web edition in the browser, from one codebase. Phones are not a target.
+topxui is TopxAI's own UI framework, written in Rust. It draws TopxAI Desktop: its components and styles are TopxAI Desktop's, and its themes are the desktop's three themes.
+
+It has three targets, all from one codebase: **Windows**, **macOS** and **the web**. It replaces Electron and the React renderer in TopxAI Desktop on Windows and macOS, and the React web edition in the browser. Phones are not a target.
 
 topxui holds the framework, TopxAI's themes and TopxAI's components. TopxAI's screens are built on it in the `topxai-desktop` repository, and talk to the existing Rust backend (`topxai serve`) over ACP as the React renderer does today.
 
