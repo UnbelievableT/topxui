@@ -41,15 +41,23 @@ impl Image {
         let mut buf = vec![0; reader.output_buffer_size().context("png size")?];
         let info = reader.next_frame(&mut buf)?;
         anyhow::ensure!(
-            info.color_type == png::ColorType::Rgba && info.bit_depth == png::BitDepth::Eight,
-            "{} is not 8-bit RGBA",
+            info.bit_depth == png::BitDepth::Eight,
+            "{} is not 8-bit",
             path.display()
         );
         buf.truncate(info.buffer_size());
+        let rgba = match info.color_type {
+            png::ColorType::Rgba => buf,
+            png::ColorType::Rgb => buf
+                .chunks_exact(3)
+                .flat_map(|p| [p[0], p[1], p[2], 255])
+                .collect(),
+            other => anyhow::bail!("{} is {other:?}, not RGB or RGBA", path.display()),
+        };
         let mut image = Image {
             width: info.width,
             height: info.height,
-            rgba: buf,
+            rgba,
         };
         image.premultiply();
         Ok(image)

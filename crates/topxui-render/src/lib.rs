@@ -5,6 +5,7 @@
 //! gradients and shadows, draws isolated layers (opacity, transforms, backdrop blur) into
 //! textures it keeps between frames, and composites them.
 
+mod atlas;
 mod color;
 mod geometry;
 mod gpu;
@@ -12,6 +13,7 @@ mod image;
 mod renderer;
 mod scene;
 
+pub use atlas::{ATLAS_SIZE, AtlasKind, GlyphUpload, ShelfAllocator};
 pub use color::Color;
 pub use geometry::{Affine, Corners, Point, Rect, Size};
 pub use gpu::Gpu;

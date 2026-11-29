@@ -163,7 +163,8 @@ fn run_compositor(setup: SurfaceSetup, rx: Receiver<ToCompositor>) {
                 continue;
             }
             _ => {
-                std::thread::sleep(std::time::Duration::from_millis(16));
+                // Occluded or timed out: macOS gives no drawable to a window nobody can see.
+                std::thread::sleep(std::time::Duration::from_millis(100));
                 continue;
             }
         };

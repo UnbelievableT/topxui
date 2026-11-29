@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use topxui_render::{Point, Rect, Size};
+use topxui_text::TextSystem;
 
 use crate::element::El;
 use crate::tree::{self, PaintTree, Tree};
@@ -26,6 +27,7 @@ pub struct App<S> {
     paint: Arc<PaintTree>,
     pressed: Option<usize>,
     stale: bool,
+    text: TextSystem,
 }
 
 impl<S> App<S> {
@@ -38,6 +40,7 @@ impl<S> App<S> {
             paint: Arc::default(),
             pressed: None,
             stale: true,
+            text: TextSystem::new(),
         };
         app.commit();
         app
@@ -89,7 +92,7 @@ impl<S> App<S> {
     /// Builds the view from the state, lays it out, and returns what the compositor draws.
     pub fn commit(&mut self) -> Arc<PaintTree> {
         let root = (self.view)(&self.state);
-        let (tree, paint) = tree::build(root, self.size);
+        let (tree, paint) = tree::build(root, self.size, &mut self.text);
         self.tree = tree;
         self.paint = Arc::new(paint);
         self.pressed = None;

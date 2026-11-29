@@ -3,12 +3,13 @@
 
 use std::time::Duration;
 
-use topxui::{Color, El, Shadow, Size, Spring, el, row};
+use topxui::{Color, El, Shadow, Size, Spring, el, row, text};
 use topxui_platform::{WindowSpec, run};
 
 const BG: Color = Color::rgb8(0xfa, 0xf9, 0xf6);
 const INK: Color = Color::rgb8(0x1f, 0x1d, 0x1a);
 const OFF: Color = Color::rgb8(0xd9, 0xd6, 0xcf);
+const MUTED: Color = Color::rgb8(0x6b, 0x66, 0x5e);
 const ACCENT: Color = Color::rgb8(0xa2, 0x77, 0xff);
 const TILES: [Color; 4] = [
     Color::rgb8(0xa2, 0x77, 0xff),
@@ -53,16 +54,19 @@ fn switch(s: &Demo) -> El<Demo> {
 fn busy() -> El<Demo> {
     el().key("busy")
         .role("button")
-        .label("Busy")
-        .size(120.0, 36.0)
-        .radius(10.0)
+        .h(32.0)
+        .px(14.0)
+        .radius(8.0)
         .fill(INK)
         .on_press(|_: &mut Demo| std::thread::sleep(Duration::from_millis(1500)))
         .center()
         .child(
-            el().size(56.0, 6.0)
-                .radius(3.0)
-                .fill(Color::WHITE.with_alpha(0.8)),
+            text("Block the app thread 1.5 s")
+                .font_size(13.0)
+                .font_weight(500.0)
+                .line_height(20.0)
+                .text_color(Color::WHITE)
+                .nowrap(),
         )
 }
 
@@ -80,27 +84,26 @@ fn tiles(s: &Demo) -> El<Demo> {
 
 fn card(s: &Demo) -> El<Demo> {
     el().key("card")
-        .w(320.0)
+        .w(356.0)
         .padding(20.0)
-        .gap(12.0)
+        .gap(6.0)
         .radius(16.0)
         .fill(Color::WHITE)
         .border(1.0, Color::BLACK.with_alpha(0.06))
-        .shadow(Shadow::new(
-            0.0,
-            12.0,
-            32.0,
-            0.0,
-            Color::BLACK.with_alpha(0.12),
-        ))
+        .shadow(Shadow::new(0.0, 12.0, 32.0, 0.0, Color::BLACK.with_alpha(0.12)))
         .layer()
         .opacity(if s.faded { 0.35 } else { 1.0 })
         .scale(if s.faded { 0.96 } else { 1.0 })
         .motion(Spring::SMOOTH)
         .on_press(|s: &mut Demo| s.faded = !s.faded)
-        .child(el().h(14.0).w(180.0).radius(7.0).fill(INK))
-        .child(el().h(10.0).w(260.0).radius(5.0).fill(OFF))
-        .child(el().h(10.0).w(220.0).radius(5.0).fill(OFF))
+        .text_color(INK)
+        .child(text("整组透明 Group opacity").font_size(15.0).font_weight(600.0).line_height(22.0))
+        .child(
+            text("点击卡片：卡片、边框、阴影和文字作为一张图一起淡出，合成线程每帧只改透明度，不重画内容。")
+                .font_size(13.0)
+                .line_height(20.0)
+                .text_color(MUTED),
+        )
 }
 
 fn glass(s: &Demo) -> El<Demo> {
@@ -110,7 +113,7 @@ fn glass(s: &Demo) -> El<Demo> {
         .gap(10.0)
         .children((0..24).map(|i| el().w(10.0).h_full().fill(TILES[i % 4])));
     el().key("glass-stage")
-        .w(320.0)
+        .w(356.0)
         .h(150.0)
         .radius(16.0)
         .clip()
@@ -124,7 +127,16 @@ fn glass(s: &Demo) -> El<Demo> {
                 .border(1.0, Color::WHITE.with_alpha(0.6))
                 .backdrop_blur(24.0)
                 .motion(Spring::BOUNCY)
-                .on_press(|s: &mut Demo| s.glass_open = !s.glass_open),
+                .on_press(|s: &mut Demo| s.glass_open = !s.glass_open)
+                .center()
+                .child(
+                    text("Backdrop blur")
+                        .font_size(13.0)
+                        .font_weight(500.0)
+                        .line_height(20.0)
+                        .text_color(INK)
+                        .nowrap(),
+                ),
         )
 }
 
@@ -133,12 +145,35 @@ fn view(s: &Demo) -> El<Demo> {
         .h_full()
         .fill(BG)
         .padding(32.0)
-        .gap(28.0)
+        .gap(24.0)
+        .text_color(INK)
+        .child(
+            el().gap(4.0)
+                .child(
+                    text("topxui")
+                        .font_size(22.0)
+                        .font_weight(600.0)
+                        .line_height(28.0),
+                )
+                .child(
+                    text("内核验证：弹簧动画、图层合成、背景模糊、文字和三条线程。")
+                        .font_size(13.0)
+                        .line_height(20.0)
+                        .text_color(MUTED),
+                ),
+        )
         .child(
             row()
-                .gap(20.0)
+                .gap(12.0)
                 .items_center()
                 .child(switch(s))
+                .child(
+                    text(if s.on { "Lights on" } else { "Lights off" })
+                        .font_size(13.0)
+                        .line_height(20.0)
+                        .nowrap(),
+                )
+                .child(el().grow(1.0))
                 .child(busy()),
         )
         .child(tiles(s))

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use topxui_render::{
     Affine, ChildLayer, Color, Fill, Instance, Point, Rect, RoundedRect, Scene, SceneLayer, Size,
 };
+use topxui_text::GlyphCache;
 
 use crate::element::Look;
 use crate::motion::{Spring, Track};
@@ -51,6 +52,7 @@ pub struct Compositor {
     scale: f32,
     clear: Color,
     anims: HashMap<NodeId, NodeAnim>,
+    glyphs: GlyphCache,
     dirty: bool,
 }
 
@@ -61,6 +63,7 @@ impl Compositor {
             scale,
             clear,
             anims: HashMap::new(),
+            glyphs: GlyphCache::new(),
             dirty: true,
         }
     }
@@ -123,6 +126,7 @@ impl Compositor {
             now,
             scale: self.scale,
             layers: vec![root],
+            glyphs: &mut self.glyphs,
         };
         if !self.paint.nodes.is_empty() {
             b.walk(0, Point::ZERO, 0, Point::ZERO, None);
@@ -149,6 +153,7 @@ impl Compositor {
             height: h.max(1),
             clear: self.clear,
             layers,
+            uploads: self.glyphs.take_uploads(),
         }
     }
 }
@@ -226,6 +231,7 @@ struct Builder<'a> {
     now: f64,
     scale: f32,
     layers: Vec<SceneLayer>,
+    glyphs: &'a mut GlyphCache,
 }
 
 impl Builder<'_> {
@@ -356,6 +362,30 @@ impl Builder<'_> {
         } else {
             clip
         };
+        if let Some(t) = &node.text {
+            let ox = rect.x + t.origin.x - layer_origin.x;
+            let oy = rect.y + t.origin.y - layer_origin.y;
+            for run in &t.layout.runs {
+                for g in &run.glyphs {
+                    // To the nearest quarter pixel, as Skia positions glyphs on macOS.
+                    let steps = topxui_text::SUBPIXEL_STEPS as f32;
+                    let x = ((ox + g.x) * s * steps + 0.5).floor() / steps;
+                    let pen = x.floor();
+                    let baseline = ((oy + g.y) * s).round();
+                    if let Some(slot) = self.glyphs.get(run, g.id, s, x - pen) {
+                        let r = Rect::new(
+                            pen + slot.left as f32,
+                            baseline - slot.top as f32,
+                            slot.width as f32,
+                            slot.height as f32,
+                        );
+                        self.layers[layer].instances.push(
+                            Instance::glyph(r, slot.kind, slot.x, slot.y, t.color).clipped(inner),
+                        );
+                    }
+                }
+            }
+        }
         let parent = Point::new(rect.x, rect.y);
         for &c in &node.children {
             self.walk(c, parent, layer, layer_origin, inner);

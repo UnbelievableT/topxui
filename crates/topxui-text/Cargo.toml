@@ -1,0 +1,23 @@
+[package]
+name = "topxui-text"
+description = "Text for topxui: shaping and layout with Parley, glyph rasterization that matches the system's"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+parley = { version = "0.13", features = ["complex-scripts"] }
+topxui-render.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation.workspace = true
+objc2-core-graphics = "0.3"
+objc2-core-text = "0.3"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+skrifa = "0.49"

@@ -6,6 +6,8 @@ struct Uniforms {
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
+@group(1) @binding(0) var mask_atlas: texture_2d<f32>;
+@group(1) @binding(1) var color_atlas: texture_2d<f32>;
 
 struct Instance {
     @location(0) rect: vec4f,
@@ -37,6 +39,8 @@ struct Varyings {
 
 const KIND_QUAD: u32 = 0u;
 const KIND_SHADOW: u32 = 1u;
+const KIND_MASK_GLYPH: u32 = 2u;
+const KIND_COLOR_GLYPH: u32 = 3u;
 
 @vertex
 fn vs(@builtin(vertex_index) vi: u32, inst: Instance) -> Varyings {
@@ -44,6 +48,8 @@ fn vs(@builtin(vertex_index) vi: u32, inst: Instance) -> Varyings {
     var pad = 1.0;
     if (inst.kind.x == KIND_SHADOW) {
         pad = 3.0 * inst.params.x + 1.0;
+    } else if (inst.kind.x >= KIND_MASK_GLYPH) {
+        pad = 0.0;
     }
     let bounds = vec4f(rect.xy - vec2f(pad), rect.zw + vec2f(2.0 * pad));
     let corner = vec2f(f32(vi & 1u), f32((vi >> 1u) & 1u));
@@ -162,6 +168,12 @@ fn fs(v: Varyings) -> @location(0) vec4f {
             a *= 1.0 - coverage_rr(v.p, v.color1, v.border);
         }
         color = v.color0 * a;
+    } else if (v.kind.x == KIND_MASK_GLYPH) {
+        let t = vec2i(v.color1.xy + floor(v.p - v.rect.xy));
+        color = v.color0 * textureLoad(mask_atlas, t, 0).r;
+    } else if (v.kind.x == KIND_COLOR_GLYPH) {
+        let t = vec2i(v.color1.xy + floor(v.p - v.rect.xy));
+        color = textureLoad(color_atlas, t, 0) * v.color0.a;
     }
     color *= clip_coverage(v.p, v.clip_rect, v.clip_radii) * clip_coverage(v.p, u.clip_rect, u.clip_radii);
     return color;

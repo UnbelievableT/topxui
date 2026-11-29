@@ -1,9 +1,11 @@
 use bytemuck::{Pod, Zeroable};
 
-use crate::{Affine, Color, Corners, Point, Rect, Size};
+use crate::{Affine, AtlasKind, Color, Corners, GlyphUpload, Point, Rect, Size};
 
 pub(crate) const KIND_QUAD: u32 = 0;
 pub(crate) const KIND_SHADOW: u32 = 1;
+pub(crate) const KIND_MASK_GLYPH: u32 = 2;
+pub(crate) const KIND_COLOR_GLYPH: u32 = 3;
 
 const NO_CLIP: [f32; 4] = [0.0, 0.0, -1.0, -1.0];
 
@@ -128,6 +130,23 @@ impl Instance {
         i
     }
 
+    /// A glyph from an atlas, drawn texel for pixel at `rect`, whose top left corner must lie on
+    /// a whole pixel. Mask glyphs take `color`; color glyphs take only its alpha.
+    pub fn glyph(rect: Rect, kind: AtlasKind, atlas_x: u32, atlas_y: u32, color: Color) -> Self {
+        let mut i = Self::quad(rect, Corners::ZERO, Fill::Solid(color));
+        i.color1 = [atlas_x as f32, atlas_y as f32, 0.0, 0.0];
+        i.kind = [
+            match kind {
+                AtlasKind::Mask => KIND_MASK_GLYPH,
+                AtlasKind::Color => KIND_COLOR_GLYPH,
+            },
+            0,
+            0,
+            0,
+        ];
+        i
+    }
+
     pub fn clipped(mut self, clip: Option<RoundedRect>) -> Self {
         if let Some(c) = clip {
             let (rect, radii) = c.to_arrays();
@@ -175,6 +194,8 @@ pub struct Scene {
     pub clear: Color,
     /// `layers[0]` is the root, the size of the frame.
     pub layers: Vec<SceneLayer>,
+    /// Glyphs to copy into the atlases before drawing.
+    pub uploads: Vec<GlyphUpload>,
 }
 
 #[derive(Clone, Debug)]

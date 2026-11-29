@@ -1,0 +1,15 @@
+[package]
+name = "text-sample"
+description = "Sets the same lines in topxui and in an HTML page, so text can be compared with Chromium's"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+topxui.workspace = true
+topxui-tooling.workspace = true
+
+[lints]
+workspace = true

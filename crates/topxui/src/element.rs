@@ -8,6 +8,7 @@ use taffy::prelude::{
 
 use crate::motion::Spring;
 use topxui_render::{Color, Corners, Fill, Point};
+use topxui_text::{Align, Family, TextStyle};
 
 pub type Key = Cow<'static, str>;
 
@@ -110,6 +111,51 @@ pub struct El<S> {
     pub(crate) on_press: Option<Handler<S>>,
     pub(crate) label: Option<String>,
     pub(crate) role: Option<&'static str>,
+    pub(crate) text: Option<String>,
+    pub(crate) text_style: TextOverrides,
+}
+
+/// Text settings an element passes down to the text inside it, as CSS inherits `font` and
+/// `color`. Unset fields come from the parent.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TextOverrides {
+    pub family: Option<Family>,
+    pub size: Option<f32>,
+    pub weight: Option<f32>,
+    pub line_height: Option<Option<f32>>,
+    pub letter_spacing: Option<f32>,
+    pub align: Option<Align>,
+    pub wrap: Option<bool>,
+    pub color: Option<Color>,
+}
+
+impl TextOverrides {
+    pub(crate) fn apply(&self, style: &mut TextStyle, color: &mut Color) {
+        if let Some(f) = &self.family {
+            style.family = f.clone();
+        }
+        if let Some(v) = self.size {
+            style.size = v;
+        }
+        if let Some(v) = self.weight {
+            style.weight = v;
+        }
+        if let Some(v) = self.line_height {
+            style.line_height = v;
+        }
+        if let Some(v) = self.letter_spacing {
+            style.letter_spacing = v;
+        }
+        if let Some(v) = self.align {
+            style.align = v;
+        }
+        if let Some(v) = self.wrap {
+            style.wrap = v;
+        }
+        if let Some(c) = self.color {
+            *color = c;
+        }
+    }
 }
 
 /// A box that stacks its children in a column, like a `div` with `display: flex;
@@ -126,7 +172,16 @@ pub fn el<S>() -> El<S> {
         on_press: None,
         label: None,
         role: None,
+        text: None,
+        text_style: TextOverrides::default(),
     }
+}
+
+/// A run of text, set in the style it inherits unless told otherwise.
+pub fn text<S>(content: impl Into<String>) -> El<S> {
+    let mut e = el();
+    e.text = Some(content.into());
+    e
 }
 
 pub fn col<S>() -> El<S> {
@@ -303,6 +358,59 @@ impl<S> El<S> {
     /// Centers children on both axes.
     pub fn center(self) -> Self {
         self.items_center().justify_center()
+    }
+
+    // Text, for this element's text and the text inside it.
+
+    pub fn font_size(mut self, px: f32) -> Self {
+        self.text_style.size = Some(px);
+        self
+    }
+
+    pub fn font_weight(mut self, weight: f32) -> Self {
+        self.text_style.weight = Some(weight);
+        self
+    }
+
+    pub fn line_height(mut self, px: f32) -> Self {
+        self.text_style.line_height = Some(Some(px));
+        self
+    }
+
+    pub fn letter_spacing(mut self, px: f32) -> Self {
+        self.text_style.letter_spacing = Some(px);
+        self
+    }
+
+    pub fn text_color(mut self, color: Color) -> Self {
+        self.text_style.color = Some(color);
+        self
+    }
+
+    pub fn mono(mut self) -> Self {
+        self.text_style.family = Some(Family::Mono);
+        self
+    }
+
+    pub fn font_family(mut self, css: impl Into<String>) -> Self {
+        self.text_style.family = Some(Family::Css(css.into()));
+        self
+    }
+
+    pub fn text_center(mut self) -> Self {
+        self.text_style.align = Some(Align::Center);
+        self
+    }
+
+    pub fn text_end(mut self) -> Self {
+        self.text_style.align = Some(Align::End);
+        self
+    }
+
+    /// Keeps the text on one line, as `white-space: nowrap`.
+    pub fn nowrap(mut self) -> Self {
+        self.text_style.wrap = Some(false);
+        self
     }
 
     /// Takes the element out of the flow, placed at (`x`, `y`) inside its parent.

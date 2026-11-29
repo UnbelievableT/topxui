@@ -10,6 +10,7 @@ rust-version.workspace = true
 [dependencies]
 taffy.workspace = true
 topxui-render.workspace = true
+topxui-text.workspace = true
 
 [dev-dependencies]
 topxui-tooling.workspace = true

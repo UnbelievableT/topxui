@@ -13,6 +13,7 @@ rust-version = "1.97"
 topxui = { path = "crates/topxui" }
 topxui-platform = { path = "crates/topxui-platform" }
 topxui-render = { path = "crates/topxui-render" }
+topxui-text = { path = "crates/topxui-text" }
 topxui-tooling = { path = "crates/topxui-tooling" }
 
 anyhow = "1"

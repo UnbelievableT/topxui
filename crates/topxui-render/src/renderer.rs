@@ -5,7 +5,7 @@ use std::ops::Range;
 use bytemuck::{Pod, Zeroable};
 
 use crate::scene::{Instance, RoundedRect, Scene, SceneLayer};
-use crate::{Affine, Color, Image, Point, Rect};
+use crate::{ATLAS_SIZE, Affine, AtlasKind, Color, GlyphUpload, Image, Point, Rect};
 
 const COMMON_WGSL: &str = include_str!("shaders/common.wgsl");
 const QUAD_WGSL: &str = include_str!("shaders/quad.wgsl");
@@ -124,6 +124,9 @@ pub struct Renderer {
     uniform_layout: wgpu::BindGroupLayout,
     texture_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    mask_atlas: wgpu::Texture,
+    color_atlas: wgpu::Texture,
+    atlas_group: wgpu::BindGroup,
     uniform_buffer: wgpu::Buffer,
     uniform_group: wgpu::BindGroup,
     instance_buffer: wgpu::Buffer,
@@ -181,9 +184,48 @@ impl Renderer {
             ..Default::default()
         });
 
+        let atlas_entry = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let atlas_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("topxui atlases"),
+            entries: &[atlas_entry(0), atlas_entry(1)],
+        });
+        let mask_atlas = atlas(device, wgpu::TextureFormat::R8Unorm, "topxui mask atlas");
+        let color_atlas = atlas(
+            device,
+            wgpu::TextureFormat::Rgba8Unorm,
+            "topxui color atlas",
+        );
+        let atlas_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("topxui atlases"),
+            layout: &atlas_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(
+                        &mask_atlas.create_view(&Default::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(
+                        &color_atlas.create_view(&Default::default()),
+                    ),
+                },
+            ],
+        });
+
         let quad_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("topxui quad"),
-            bind_group_layouts: &[Some(&uniform_layout)],
+            bind_group_layouts: &[Some(&uniform_layout), Some(&atlas_layout)],
             immediate_size: 0,
         });
         let sampled_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -237,6 +279,9 @@ impl Renderer {
             uniform_buffer,
             uniform_group,
             instance_buffer,
+            mask_atlas,
+            color_atlas,
+            atlas_group,
             root: None,
             layers: HashMap::new(),
             scratch: Vec::new(),
@@ -269,6 +314,9 @@ impl Renderer {
 
         self.prepare_targets(scene, &plan);
         self.upload(&plan);
+        for upload in &scene.uploads {
+            self.upload_glyph(upload);
+        }
 
         let mut groups: HashMap<Tex, wgpu::BindGroup> = HashMap::new();
         for pass in &plan.passes {
@@ -322,6 +370,7 @@ impl Renderer {
                     Step::Quads { uniform, range } => {
                         rp.set_pipeline(&self.quad);
                         rp.set_bind_group(0, &self.uniform_group, &[*uniform]);
+                        rp.set_bind_group(1, &self.atlas_group, &[]);
                         rp.set_vertex_buffer(0, self.instance_buffer.slice(..));
                         rp.draw(0..4, range.clone());
                     }
@@ -413,6 +462,39 @@ impl Renderer {
             height: h,
             rgba,
         }
+    }
+
+    fn upload_glyph(&self, g: &GlyphUpload) {
+        let (texture, bytes) = match g.kind {
+            AtlasKind::Mask => (&self.mask_atlas, 1),
+            AtlasKind::Color => (&self.color_atlas, 4),
+        };
+        if g.width == 0 || g.height == 0 {
+            return;
+        }
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: g.x,
+                    y: g.y,
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            &g.data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(g.width * bytes),
+                rows_per_image: Some(g.height),
+            },
+            wgpu::Extent3d {
+                width: g.width,
+                height: g.height,
+                depth_or_array_layers: 1,
+            },
+        );
     }
 
     fn view_of<'a>(
@@ -946,6 +1028,23 @@ fn target(
         width: w,
         height: h,
     }
+}
+
+fn atlas(device: &wgpu::Device, format: wgpu::TextureFormat, label: &str) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: ATLAS_SIZE,
+            height: ATLAS_SIZE,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    })
 }
 
 fn uniform_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {

@@ -28,6 +28,7 @@ fn scene(w: u32, h: u32, root: SceneLayer, rest: Vec<SceneLayer>) -> Scene {
         height: h,
         clear: BG,
         layers,
+        uploads: Vec::new(),
     }
 }
 

@@ -1,6 +1,8 @@
 //! Runs a topxui app with no window: on a clock it controls, with input it scripts, drawing
 //! frames to images and dumping the element tree. Tests and agents check UI work this way.
 
+pub mod text_sample;
+
 use std::sync::OnceLock;
 
 use topxui::{App, Color, Compositor, El, Event, Point, Size};
