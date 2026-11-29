@@ -1,0 +1,406 @@
+use std::borrow::Cow;
+use std::rc::Rc;
+
+use taffy::prelude::{
+    AlignContent, AlignItems, Dimension, FlexDirection, FlexWrap, LengthPercentage,
+    LengthPercentageAuto, Position, Rect as TRect, Size as TSize, Style,
+};
+
+use crate::motion::Spring;
+use topxui_render::{Color, Corners, Fill, Point};
+
+pub type Key = Cow<'static, str>;
+
+pub(crate) type Handler<S> = Rc<dyn Fn(&mut S)>;
+
+/// A box shadow, as CSS writes one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shadow {
+    pub x: f32,
+    pub y: f32,
+    pub blur: f32,
+    pub spread: f32,
+    pub color: Color,
+}
+
+impl Shadow {
+    pub const fn new(x: f32, y: f32, blur: f32, spread: f32, color: Color) -> Self {
+        Self {
+            x,
+            y,
+            blur,
+            spread,
+            color,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Border {
+    /// Top, right, bottom, left.
+    pub widths: [f32; 4],
+    pub color: Color,
+}
+
+/// Translation, then scale and rotation about the element's center, as CSS's
+/// `transform-origin: center` does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Transform {
+    pub translate: Point,
+    pub scale: f32,
+    pub rotate: f32,
+}
+
+impl Default for Transform {
+    fn default() -> Self {
+        Self {
+            translate: Point::ZERO,
+            scale: 1.0,
+            rotate: 0.0,
+        }
+    }
+}
+
+impl Transform {
+    pub fn is_identity(&self) -> bool {
+        *self == Transform::default()
+    }
+}
+
+/// How an element looks: everything it draws that layout does not decide.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Look {
+    pub fill: Option<Fill>,
+    pub radii: Corners,
+    pub border: Option<Border>,
+    pub shadows: Vec<Shadow>,
+    pub opacity: f32,
+    pub transform: Transform,
+    pub clip: bool,
+    /// A CSS `backdrop-filter: blur()` radius.
+    pub backdrop_blur: f32,
+    pub layer: bool,
+    pub motion: Option<Spring>,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            fill: None,
+            radii: Corners::ZERO,
+            border: None,
+            shadows: Vec::new(),
+            opacity: 1.0,
+            transform: Transform::default(),
+            clip: false,
+            backdrop_blur: 0.0,
+            layer: false,
+            motion: None,
+        }
+    }
+}
+
+/// An element: a box with layout, a look, children and handlers. Views build a tree of
+/// them from state on every change; the runtime keeps what persists between builds.
+pub struct El<S> {
+    pub(crate) key: Option<Key>,
+    pub(crate) style: Style,
+    pub(crate) look: Look,
+    pub(crate) children: Vec<El<S>>,
+    pub(crate) on_press: Option<Handler<S>>,
+    pub(crate) label: Option<String>,
+    pub(crate) role: Option<&'static str>,
+}
+
+/// A box that stacks its children in a column, like a `div` with `display: flex;
+/// flex-direction: column`.
+pub fn el<S>() -> El<S> {
+    El {
+        key: None,
+        style: Style {
+            flex_direction: FlexDirection::Column,
+            ..Style::DEFAULT
+        },
+        look: Look::default(),
+        children: Vec::new(),
+        on_press: None,
+        label: None,
+        role: None,
+    }
+}
+
+pub fn col<S>() -> El<S> {
+    el()
+}
+
+pub fn row<S>() -> El<S> {
+    el().row()
+}
+
+fn len(v: f32) -> LengthPercentage {
+    LengthPercentage::length(v)
+}
+
+impl<S> El<S> {
+    /// Identifies the element among its siblings, so it keeps its state and animates when
+    /// siblings come and go.
+    pub fn key(mut self, key: impl Into<Key>) -> Self {
+        self.key = Some(key.into());
+        self
+    }
+
+    pub fn label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    pub fn role(mut self, role: &'static str) -> Self {
+        self.role = Some(role);
+        self
+    }
+
+    pub fn child(mut self, child: El<S>) -> Self {
+        self.children.push(child);
+        self
+    }
+
+    pub fn children(mut self, children: impl IntoIterator<Item = El<S>>) -> Self {
+        self.children.extend(children);
+        self
+    }
+
+    pub fn on_press(mut self, f: impl Fn(&mut S) + 'static) -> Self {
+        self.on_press = Some(Rc::new(f));
+        self
+    }
+
+    // Layout.
+
+    pub fn row(mut self) -> Self {
+        self.style.flex_direction = FlexDirection::Row;
+        self
+    }
+
+    pub fn col(mut self) -> Self {
+        self.style.flex_direction = FlexDirection::Column;
+        self
+    }
+
+    pub fn wrap(mut self) -> Self {
+        self.style.flex_wrap = FlexWrap::Wrap;
+        self
+    }
+
+    pub fn w(mut self, v: f32) -> Self {
+        self.style.size.width = Dimension::length(v);
+        self
+    }
+
+    pub fn h(mut self, v: f32) -> Self {
+        self.style.size.height = Dimension::length(v);
+        self
+    }
+
+    pub fn size(self, w: f32, h: f32) -> Self {
+        self.w(w).h(h)
+    }
+
+    pub fn w_full(mut self) -> Self {
+        self.style.size.width = Dimension::percent(1.0);
+        self
+    }
+
+    pub fn h_full(mut self) -> Self {
+        self.style.size.height = Dimension::percent(1.0);
+        self
+    }
+
+    pub fn min_w(mut self, v: f32) -> Self {
+        self.style.min_size.width = LengthPercentageAuto::length(v);
+        self
+    }
+
+    pub fn min_h(mut self, v: f32) -> Self {
+        self.style.min_size.height = LengthPercentageAuto::length(v);
+        self
+    }
+
+    pub fn max_w(mut self, v: f32) -> Self {
+        self.style.max_size.width = LengthPercentageAuto::length(v);
+        self
+    }
+
+    pub fn grow(mut self, v: f32) -> Self {
+        self.style.flex_grow = v;
+        self
+    }
+
+    pub fn shrink(mut self, v: f32) -> Self {
+        self.style.flex_shrink = v;
+        self
+    }
+
+    pub fn padding(mut self, v: f32) -> Self {
+        self.style.padding = TRect {
+            left: len(v),
+            right: len(v),
+            top: len(v),
+            bottom: len(v),
+        };
+        self
+    }
+
+    pub fn px(mut self, v: f32) -> Self {
+        self.style.padding.left = len(v);
+        self.style.padding.right = len(v);
+        self
+    }
+
+    pub fn py(mut self, v: f32) -> Self {
+        self.style.padding.top = len(v);
+        self.style.padding.bottom = len(v);
+        self
+    }
+
+    pub fn gap(mut self, v: f32) -> Self {
+        self.style.gap = TSize {
+            width: len(v),
+            height: len(v),
+        };
+        self
+    }
+
+    pub fn items_center(mut self) -> Self {
+        self.style.align_items = AlignItems::CENTER;
+        self
+    }
+
+    pub fn items_start(mut self) -> Self {
+        self.style.align_items = AlignItems::START;
+        self
+    }
+
+    pub fn items_end(mut self) -> Self {
+        self.style.align_items = AlignItems::END;
+        self
+    }
+
+    pub fn justify_center(mut self) -> Self {
+        self.style.justify_content = AlignContent::CENTER;
+        self
+    }
+
+    pub fn justify_between(mut self) -> Self {
+        self.style.justify_content = AlignContent::SPACE_BETWEEN;
+        self
+    }
+
+    pub fn justify_end(mut self) -> Self {
+        self.style.justify_content = AlignContent::END;
+        self
+    }
+
+    /// Centers children on both axes.
+    pub fn center(self) -> Self {
+        self.items_center().justify_center()
+    }
+
+    /// Takes the element out of the flow, placed at (`x`, `y`) inside its parent.
+    pub fn absolute(mut self, x: f32, y: f32) -> Self {
+        self.style.position = Position::Absolute;
+        self.style.inset.left = LengthPercentageAuto::length(x);
+        self.style.inset.top = LengthPercentageAuto::length(y);
+        self
+    }
+
+    // Look.
+
+    pub fn fill(mut self, color: Color) -> Self {
+        self.look.fill = Some(Fill::Solid(color));
+        self
+    }
+
+    /// A CSS `linear-gradient(<degrees>deg, from, to)`.
+    pub fn gradient(mut self, degrees: f32, from: Color, to: Color) -> Self {
+        self.look.fill = Some(Fill::Linear {
+            angle: degrees.to_radians(),
+            from,
+            to,
+        });
+        self
+    }
+
+    pub fn radius(mut self, r: f32) -> Self {
+        self.look.radii = Corners::all(r);
+        self
+    }
+
+    pub fn radii(mut self, radii: Corners) -> Self {
+        self.look.radii = radii;
+        self
+    }
+
+    pub fn border(mut self, width: f32, color: Color) -> Self {
+        self.look.border = Some(Border {
+            widths: [width; 4],
+            color,
+        });
+        self.style.border = TRect {
+            left: len(width),
+            right: len(width),
+            top: len(width),
+            bottom: len(width),
+        };
+        self
+    }
+
+    pub fn shadow(mut self, shadow: Shadow) -> Self {
+        self.look.shadows.push(shadow);
+        self
+    }
+
+    pub fn opacity(mut self, o: f32) -> Self {
+        self.look.opacity = o.clamp(0.0, 1.0);
+        self
+    }
+
+    pub fn scale(mut self, s: f32) -> Self {
+        self.look.transform.scale = s;
+        self
+    }
+
+    pub fn rotate(mut self, radians: f32) -> Self {
+        self.look.transform.rotate = radians;
+        self
+    }
+
+    pub fn translate(mut self, x: f32, y: f32) -> Self {
+        self.look.transform.translate = Point::new(x, y);
+        self
+    }
+
+    /// Clips children to the element's rounded bounds (`overflow: hidden`).
+    pub fn clip(mut self) -> Self {
+        self.look.clip = true;
+        self
+    }
+
+    pub fn backdrop_blur(mut self, radius: f32) -> Self {
+        self.look.backdrop_blur = radius.max(0.0);
+        self
+    }
+
+    /// Draws the element into a layer of its own, so changes to its opacity and transform
+    /// do not draw its contents again.
+    pub fn layer(mut self) -> Self {
+        self.look.layer = true;
+        self
+    }
+
+    /// Animates changes to the element's position, size, opacity, transform and fill with
+    /// `spring`.
+    pub fn motion(mut self, spring: Spring) -> Self {
+        self.look.motion = Some(spring);
+        self
+    }
+}

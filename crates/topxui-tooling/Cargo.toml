@@ -1,0 +1,16 @@
+[package]
+name = "topxui-tooling"
+description = "Headless rendering, tree dumps and scripted input for topxui apps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+topxui.workspace = true
+topxui-render.workspace = true
+
+[lints]
+workspace = true

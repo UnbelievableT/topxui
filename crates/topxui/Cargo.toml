@@ -1,0 +1,18 @@
+[package]
+name = "topxui"
+description = "TopxAI's UI framework: elements, layout, state, animation and the compositor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+taffy.workspace = true
+topxui-render.workspace = true
+
+[dev-dependencies]
+topxui-tooling.workspace = true
+
+[lints]
+workspace = true
