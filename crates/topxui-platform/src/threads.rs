@@ -65,6 +65,8 @@ pub(crate) struct SurfaceSetup {
     pub(crate) clear: Color,
     /// Where scroll offsets go, for hit testing and building rows that come into view.
     pub(crate) to_app: Sender<ToApp>,
+    /// When the shell started, for reporting how long the first frame took.
+    pub(crate) launched: Instant,
 }
 
 pub(crate) fn spawn_compositor(setup: SurfaceSetup, rx: Receiver<ToCompositor>) -> JoinHandle<()> {
@@ -83,6 +85,7 @@ fn run_compositor(setup: SurfaceSetup, rx: Receiver<ToCompositor>) {
         scale,
         clear,
         to_app,
+        launched,
     } = setup;
     let report = |compositor: &mut Compositor| {
         for (id, offset) in compositor.take_scroll_reports() {
@@ -188,6 +191,12 @@ fn run_compositor(setup: SurfaceSetup, rx: Receiver<ToCompositor>) {
         let scene = compositor.frame(now);
         report(&mut compositor);
         if let Some(log) = &mut frame_log {
+            if log.last.is_none() {
+                eprintln!(
+                    "topxui first frame: {:.0} ms after main",
+                    launched.elapsed().as_secs_f64() * 1000.0
+                );
+            }
             log.frame(now);
         }
         let view = frame.texture.create_view(&Default::default());

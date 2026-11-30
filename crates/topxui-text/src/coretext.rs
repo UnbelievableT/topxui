@@ -8,6 +8,7 @@ use std::ptr::NonNull;
 
 use objc2_core_foundation::{
     CFArray, CFData, CFNumber, CFNumberType, CFRetained, CGFloat, CGPoint, CGRect, CGSize,
+    kCFAllocatorNull,
 };
 use objc2_core_graphics::{CGBitmapContextCreate, CGColorSpace, CGContext, CGImageAlphaInfo};
 use objc2_core_text::{
@@ -19,6 +20,8 @@ use crate::raster::{Raster, RasterRequest, Rasterizer};
 
 struct Face {
     descriptor: CFRetained<CTFontDescriptor>,
+    /// The font file the descriptor reads without a copy; kept alive as long as it is.
+    _file: crate::layout::FontRef,
 }
 
 /// The CoreText objects are used only by the thread that owns the rasterizer.
@@ -63,7 +66,7 @@ impl CoreTextRasterizer {
         let face = self
             .faces
             .entry(face_id)
-            .or_insert_with(|| load_face(req.font.bytes(), req.font.index()))
+            .or_insert_with(|| load_face(req.font))
             .as_ref()?;
         let mut descriptor = face.descriptor.clone();
         for (tag, value) in req.variations {
@@ -88,14 +91,22 @@ impl CoreTextRasterizer {
     }
 }
 
-fn load_face(bytes: &[u8], index: u32) -> Option<Face> {
-    let data = CFData::from_bytes(bytes);
+fn load_face(font: &crate::layout::FontRef) -> Option<Face> {
+    let bytes = font.bytes();
+    // SAFETY: the bytes belong to the font's shared, immutable file data, which `Face` keeps
+    // alive for as long as CoreText can read them; the null deallocator leaves them alone.
+    let data = unsafe {
+        CFData::with_bytes_no_copy(None, bytes.as_ptr(), bytes.len() as _, kCFAllocatorNull)
+    }?;
     // SAFETY: `data` is a valid CFData.
     let array: CFRetained<CFArray> = unsafe { CTFontManagerCreateFontDescriptorsFromData(&data) };
     // SAFETY: the array holds font descriptors.
     let array: CFRetained<CFArray<CTFontDescriptor>> = unsafe { CFRetained::cast_unchecked(array) };
-    let descriptor = array.get(index as usize)?;
-    Some(Face { descriptor })
+    let descriptor = array.get(font.index() as usize)?;
+    Some(Face {
+        descriptor,
+        _file: font.clone(),
+    })
 }
 
 impl Rasterizer for CoreTextRasterizer {

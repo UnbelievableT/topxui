@@ -244,6 +244,7 @@ where
     S: Send + 'static,
     V: Fn(&S) -> El<S> + Send + 'static,
 {
+    let launched = std::time::Instant::now();
     let mtm = MainThreadMarker::new().context("topxui runs windows from the main thread")?;
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
@@ -302,6 +303,7 @@ where
             scale,
             clear: spec.clear,
             to_app: to_app_for_compositor,
+            launched,
         },
         from_main,
     );
