@@ -10,7 +10,7 @@ use objc2::runtime::ProtocolObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSBackingStoreType,
-    NSEvent, NSMenu, NSMenuItem, NSResponder, NSView, NSWindow, NSWindowDelegate,
+    NSEvent, NSEventPhase, NSMenu, NSMenuItem, NSResponder, NSView, NSWindow, NSWindowDelegate,
     NSWindowOcclusionState, NSWindowStyleMask,
 };
 use objc2_foundation::{
@@ -19,11 +19,11 @@ use objc2_foundation::{
 use raw_window_handle::{
     AppKitDisplayHandle, AppKitWindowHandle, RawDisplayHandle, RawWindowHandle,
 };
-use topxui::{El, Event, Point, Size};
+use topxui::{El, Event, Point, ScrollInput, ScrollPhase, Size};
 use topxui_render::{Gpu, wgpu};
 
 use crate::WindowSpec;
-use crate::threads::{SurfaceSetup, ToApp, ToCompositor, spawn_app, spawn_compositor};
+use crate::threads::{SurfaceSetup, ToApp, ToCompositor, autoscroll, spawn_app, spawn_compositor};
 
 struct ViewIvars {
     app: Sender<ToApp>,
@@ -75,6 +75,11 @@ define_class!(
             self.pointer(event, Event::PointerMove);
         }
 
+        #[unsafe(method(scrollWheel:))]
+        fn scroll_wheel(&self, event: &NSEvent) {
+            self.scroll(event);
+        }
+
         #[unsafe(method(setFrameSize:))]
         fn set_frame_size(&self, size: NSSize) {
             let _: () = unsafe { msg_send![super(self), setFrameSize: size] };
@@ -105,6 +110,38 @@ impl TopxuiView {
             .ivars()
             .app
             .send(ToApp::Event(make(Point::new(p.x as f32, p.y as f32))));
+    }
+
+    /// Trackpads report pixels with gesture and momentum phases; mouse wheels report lines,
+    /// which Chromium takes as 40 pixels each on macOS.
+    fn scroll(&self, event: &NSEvent) {
+        let p = self.convertPoint_fromView(event.locationInWindow(), None);
+        let precise = event.hasPreciseScrollingDeltas();
+        let dy = event.scrollingDeltaY() as f32 * if precise { 1.0 } else { 40.0 };
+        let (phase, momentum) = (event.phase(), event.momentumPhase());
+        let phase = if momentum.contains(NSEventPhase::Began) {
+            ScrollPhase::MomentumBegan
+        } else if momentum.contains(NSEventPhase::Changed) {
+            ScrollPhase::Momentum
+        } else if momentum.contains(NSEventPhase::Ended)
+            || momentum.contains(NSEventPhase::Cancelled)
+        {
+            ScrollPhase::MomentumEnded
+        } else if phase.contains(NSEventPhase::Began) || phase.contains(NSEventPhase::MayBegin) {
+            ScrollPhase::Began
+        } else if phase.contains(NSEventPhase::Changed) {
+            ScrollPhase::Changed
+        } else if phase.contains(NSEventPhase::Ended) || phase.contains(NSEventPhase::Cancelled) {
+            ScrollPhase::Ended
+        } else {
+            ScrollPhase::Wheel
+        };
+        let input = ScrollInput {
+            at: Point::new(p.x as f32, p.y as f32),
+            dy,
+            phase,
+        };
+        let _ = self.ivars().compositor.send(ToCompositor::Scroll(input));
     }
 
     fn scale(&self) -> f32 {
@@ -240,9 +277,10 @@ where
     let (to_compositor, from_main) = channel();
     let to_compositor_for_window = to_compositor.clone();
     let (to_app, _app_thread) = spawn_app(state, view, spec.size, to_compositor.clone());
+    let to_app_for_compositor = to_app.clone();
     let content = TopxuiView::new(mtm, frame, to_app, to_compositor);
     window.setContentView(Some(&content));
-    let window_delegate = WindowDelegate::new(mtm, to_compositor_for_window);
+    let window_delegate = WindowDelegate::new(mtm, to_compositor_for_window.clone());
     window.setDelegate(Some(ProtocolObject::from_ref(&*window_delegate)));
 
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
@@ -263,10 +301,12 @@ where
             height: (spec.size.h * scale).round() as u32,
             scale,
             clear: spec.clear,
+            to_app: to_app_for_compositor,
         },
         from_main,
     );
 
+    autoscroll(to_compositor_for_window, spec.size);
     window.makeKeyAndOrderFront(None);
     app.activate();
     app.run();

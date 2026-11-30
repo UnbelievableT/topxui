@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use topxui::{App, Color, Compositor, El, Event, PaintTree, Size};
+use topxui::{App, Color, Compositor, El, Event, PaintTree, ScrollInput, Size};
 use topxui_render::{Gpu, Renderer, wgpu};
 
 pub(crate) enum ToApp {
@@ -24,6 +24,7 @@ pub(crate) enum ToCompositor {
     },
     /// Whether any part of the window can be seen; hidden windows get no drawable.
     Visible(bool),
+    Scroll(ScrollInput),
 }
 
 pub(crate) fn spawn_app<S, V>(
@@ -62,6 +63,8 @@ pub(crate) struct SurfaceSetup {
     pub(crate) height: u32,
     pub(crate) scale: f32,
     pub(crate) clear: Color,
+    /// Where scroll offsets go, for hit testing and building rows that come into view.
+    pub(crate) to_app: Sender<ToApp>,
 }
 
 pub(crate) fn spawn_compositor(setup: SurfaceSetup, rx: Receiver<ToCompositor>) -> JoinHandle<()> {
@@ -79,7 +82,13 @@ fn run_compositor(setup: SurfaceSetup, rx: Receiver<ToCompositor>) {
         mut height,
         scale,
         clear,
+        to_app,
     } = setup;
+    let report = |compositor: &mut Compositor| {
+        for (id, offset) in compositor.take_scroll_reports() {
+            let _ = to_app.send(ToApp::Event(Event::Scrolled(id, offset)));
+        }
+    };
     let caps = surface.get_capabilities(&gpu.adapter);
     let format = caps
         .formats
@@ -121,6 +130,7 @@ fn run_compositor(setup: SurfaceSetup, rx: Receiver<ToCompositor>) {
     let mut compositor = Compositor::new(scale, clear);
     let mut renderer = Renderer::new(&gpu.device, &gpu.queue, format);
     let start = Instant::now();
+    let mut frame_log = std::env::var_os("TOPXUI_FRAME_LOG").map(|_| FrameLog::default());
     let mut has_tree = false;
     let mut visible = true;
 
@@ -153,6 +163,7 @@ fn run_compositor(setup: SurfaceSetup, rx: Receiver<ToCompositor>) {
                     compositor.set_scale(scale);
                 }
                 ToCompositor::Visible(v) => visible = v,
+                ToCompositor::Scroll(input) => compositor.scroll(input, now),
             }
         }
         if !has_tree || !visible || !compositor.needs_frame() {
@@ -175,8 +186,81 @@ fn run_compositor(setup: SurfaceSetup, rx: Receiver<ToCompositor>) {
         };
         let now = start.elapsed().as_secs_f64();
         let scene = compositor.frame(now);
+        report(&mut compositor);
+        if let Some(log) = &mut frame_log {
+            log.frame(now);
+        }
         let view = frame.texture.create_view(&Default::default());
         renderer.render(&scene, Some(&view));
         gpu.queue.present(frame);
     }
+}
+
+/// With `TOPXUI_FRAME_LOG` set, prints each second how many frames the compositor
+/// presented and the longest gap between two of them.
+#[derive(Default)]
+struct FrameLog {
+    last: Option<f64>,
+    window_start: f64,
+    gaps: Vec<f64>,
+}
+
+impl FrameLog {
+    fn frame(&mut self, now: f64) {
+        if let Some(last) = self.last {
+            self.gaps.push(now - last);
+        } else {
+            self.window_start = now;
+        }
+        self.last = Some(now);
+        if now - self.window_start >= 1.0 && !self.gaps.is_empty() {
+            let mut sorted = self.gaps.clone();
+            sorted.sort_by(f64::total_cmp);
+            let p95 = sorted[(sorted.len() * 95 / 100).min(sorted.len() - 1)];
+            eprintln!(
+                "topxui frames: {} in {:.2} s, gap p95 {:.1} ms, max {:.1} ms",
+                self.gaps.len(),
+                now - self.window_start,
+                p95 * 1000.0,
+                sorted[sorted.len() - 1] * 1000.0,
+            );
+            self.gaps.clear();
+            self.window_start = now;
+        }
+    }
+}
+
+/// With `TOPXUI_AUTOSCROLL=<pixels>` set, a thread scrolls the middle of the window by that
+/// many pixels 120 times a second, as a trackpad gesture does, reversing every three
+/// seconds; for measuring scrolling without a hand on the trackpad.
+pub(crate) fn autoscroll(to: Sender<ToCompositor>, size: Size) {
+    let Some(speed) = std::env::var("TOPXUI_AUTOSCROLL")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+    else {
+        return;
+    };
+    std::thread::spawn(move || {
+        use topxui::{Point, ScrollPhase};
+        let at = Point::new(size.w / 2.0, size.h / 2.0);
+        let send = |dy: f32, phase: ScrollPhase| {
+            to.send(ToCompositor::Scroll(ScrollInput { at, dy, phase }))
+                .is_ok()
+        };
+        let tick = std::time::Duration::from_micros(8333);
+        let mut direction = -1.0;
+        loop {
+            if !send(0.0, ScrollPhase::Began) {
+                return;
+            }
+            for _ in 0..360 {
+                std::thread::sleep(tick);
+                if !send(direction * speed, ScrollPhase::Changed) {
+                    return;
+                }
+            }
+            send(0.0, ScrollPhase::Ended);
+            direction = -direction;
+        }
+    });
 }

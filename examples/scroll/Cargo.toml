@@ -1,0 +1,15 @@
+[package]
+name = "scroll"
+description = "Ten thousand rows in a list the compositor scrolls, and a button that blocks the app thread"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+topxui.workspace = true
+topxui-platform.workspace = true
+
+[lints]
+workspace = true

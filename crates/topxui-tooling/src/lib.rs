@@ -5,7 +5,7 @@ pub mod text_sample;
 
 use std::sync::OnceLock;
 
-use topxui::{App, Color, Compositor, El, Event, Point, Size};
+use topxui::{App, Color, Compositor, El, Event, Point, ScrollInput, ScrollPhase, Size};
 use topxui_render::{FrameStats, Gpu, Image, Renderer, wgpu};
 
 fn gpu() -> &'static Gpu {
@@ -21,6 +21,8 @@ pub struct Headless<S> {
     compositor: Compositor,
     renderer: Renderer,
     now: f64,
+    /// While set, the app thread is "busy": scroll offsets wait and nothing is rebuilt.
+    held: Option<Vec<(topxui::NodeId, f32)>>,
 }
 
 impl<S> Headless<S> {
@@ -35,6 +37,7 @@ impl<S> Headless<S> {
             compositor,
             renderer,
             now: 0.0,
+            held: None,
         }
     }
 
@@ -76,6 +79,51 @@ impl<S> Headless<S> {
         self.send(Event::PointerUp(p));
     }
 
+    /// Sends a scroll event to the compositor, as the platform's main thread does, and passes
+    /// the offsets it reports to the app.
+    pub fn scroll(&mut self, at: Point, dy: f32, phase: ScrollPhase) {
+        self.compositor
+            .scroll(ScrollInput { at, dy, phase }, self.now);
+        self.report_scrolls();
+    }
+
+    /// A trackpad flick: a gesture of `steps` moves of `dy`, one a frame, then release.
+    pub fn flick(&mut self, at: Point, dy: f32, steps: usize) {
+        self.scroll(at, dy, ScrollPhase::Began);
+        for _ in 0..steps {
+            self.advance(FRAME);
+            self.scroll(at, dy, ScrollPhase::Changed);
+        }
+        self.advance(FRAME);
+        self.scroll(at, 0.0, ScrollPhase::Ended);
+    }
+
+    /// Sends the compositor's scroll offsets to the app thread.
+    pub fn report_scrolls(&mut self) {
+        let reports = self.compositor.take_scroll_reports();
+        if let Some(held) = &mut self.held {
+            held.extend(reports);
+            return;
+        }
+        for (id, offset) in reports {
+            self.app.handle(Event::Scrolled(id, offset));
+        }
+        self.sync();
+    }
+
+    /// Makes the app thread busy (it takes no events and builds nothing) or free again, when
+    /// it catches up on what the compositor reported meanwhile.
+    pub fn set_app_busy(&mut self, busy: bool) {
+        if busy {
+            self.held.get_or_insert_with(Vec::new);
+        } else if let Some(held) = self.held.take() {
+            for (id, offset) in held {
+                self.app.handle(Event::Scrolled(id, offset));
+            }
+            self.sync();
+        }
+    }
+
     /// Moves the clock forward, as the compositor's frames would.
     pub fn advance(&mut self, seconds: f64) {
         self.now += seconds;
@@ -86,6 +134,7 @@ impl<S> Headless<S> {
         let start = self.now;
         while self.compositor.needs_frame() && self.now - start < 10.0 {
             self.compositor.frame(self.now);
+            self.report_scrolls();
             self.now += FRAME;
         }
         self.now - start

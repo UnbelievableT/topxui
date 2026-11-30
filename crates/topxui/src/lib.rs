@@ -9,13 +9,17 @@ mod compositor;
 mod element;
 mod motion;
 mod runtime;
+mod scroll;
 mod tree;
 
 pub use compositor::Compositor;
-pub use element::{Border, El, Key, Look, Shadow, TextOverrides, Transform, col, el, row, text};
+pub use element::{
+    Border, El, Key, Look, Shadow, TextOverrides, Transform, col, el, row, text, virtual_list,
+};
 pub use motion::Spring;
 pub use runtime::{App, Event};
-pub use tree::{NodeId, PaintNode, PaintTree, TextBlock};
+pub use scroll::{ScrollInput, ScrollPhase};
+pub use tree::{NodeId, PaintNode, PaintTree, ScrollExtent, TextBlock};
 
 pub use topxui_render::{Color, Corners, Fill, Point, Rect, Size};
 pub use topxui_text::{Align, Family, TextStyle};

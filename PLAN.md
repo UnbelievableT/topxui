@@ -41,16 +41,18 @@ Everything inside a window is drawn by topxui. It looks the same on macOS, Windo
 
 ### Threads
 
-- **App thread** (the platform main thread): input dispatch, app state, view functions and layout. A view runs only when state changes, and the result is committed as a retained, keyed tree.
-- **Compositor thread**: owns the committed layer tree, advances springs, scroll physics, transforms and opacity, and presents each frame. Animation and scrolling never wait for the app thread.
+- **Main thread** (the platform's): takes the system's events and forwards them, scrolling to the compositor and the rest to the app thread. It never runs app code, so input keeps flowing while the app thread is busy.
+- **App thread**: app state, view functions and layout. A view runs only when state changes, and the result is committed as a retained, keyed tree.
+- **Compositor thread**: owns the committed tree, advances springs, scrolls containers (and reports the offsets to the app thread), and presents each frame. Animation and scrolling never wait for the app thread.
 - **Workers**: image decoding, Markdown parsing, syntax highlighting, text shaping of large documents.
-- **Web**: the app and compositor share the page's main thread, paced by `requestAnimationFrame`, so pages need no cross-origin isolation headers.
+- **Web**: the shell, app and compositor share the page's main thread, paced by `requestAnimationFrame`, so pages need no cross-origin isolation headers.
 
-### Layers and the system compositor
+### Layers and compositing
 
-- The layer tree maps onto the system compositor: a `CALayer` tree on macOS, a DirectComposition visual tree on Windows, DOM elements on the web.
-- A subtree gets its own layer when it needs one: group opacity, transforms, backdrop blur, scroll containers and embedded web content. Everything else draws into its parent's layer.
+- Each window presents one GPU surface: a `CAMetalLayer` on macOS, a DirectComposition swap chain on Windows, a canvas on the web. The compositor thread composites the layers into it.
+- A subtree gets its own layer when it needs one: group opacity, transforms, backdrop blur, or a hint that it will animate. A layer is kept as a texture, so moving or fading it draws nothing new; everything else draws into its parent's layer.
 - Group opacity fades a subtree as one image, so overlapping children never show through each other.
+- Scroll containers move their content in the compositor and draw only what shows; long lists build only the rows near the view, and the app thread builds the next ones while the compositor scrolls through the ones it has.
 
 ### Embedded web content
 
@@ -142,7 +144,7 @@ examples/
 
 Each step is done when its checks pass on macOS, Windows and the web.
 
-1. **Core.** Windows, the app and compositor threads, layer trees on `CALayer`, DirectComposition and the DOM, the renderer, text with input methods, accessibility, CEF and `iframe` layers, headless tooling.
+1. **Core.** Windows with their main, app and compositor threads, the renderer and its layers, text with input methods, scrolling, accessibility, CEF and `iframe` layers, headless tooling.
    Checks: a window with rounded, shadowed and blurred layers; a 10,000-row list that scrolls at the display's rate while the app thread is busy; a text field taking Chinese input with the candidate window at the caret; a Chromium page inside a scroll container, clipped by it, with a menu drawn above it; nothing drawn at rest; key press to glyph within the goal.
 2. **Kit and themes.** Every component above in TopxAI, Snow and Aura, light and dark, in the gallery.
    Checks: each component and state pixel-compared with the Electron build's rendering of it; every interaction driven by scripted input.
@@ -156,9 +158,9 @@ Each step is done when its checks pass on macOS, Windows and the web.
 
 - **GPUI** (`zed-industries/zed`, Apache-2.0): platform text input on macOS and Windows; compositing platform views inside a window; Canvas 2D fallback for glyphs on the web.
 - **Rune** (`anomalyco/rune`, MIT): the retained tree with view functions of state; springs and motion that run without views; instanced primitives; damage tracking; isolated layers and backdrop blur; outline text; the web DOM mirror; headless tooling.
-- **Core Animation, Chromium's compositor, DirectComposition**: a compositor thread and layers handed to the system compositor.
+- **Core Animation, Chromium's compositor**: a compositor thread that animates and scrolls on its own, and layers kept as textures.
 
 What topxui does differently from them:
 - GPUI multiplies opacity into each primitive, redraws the whole window each frame, and shows platform views only on macOS, as opaque holes that cannot fade or move with an animation.
 - Rune runs every frame on the main thread, takes text input through winit, and leaves platform views to the app, where they cover its menus.
-- Both draw everything into a single surface on the app's main thread.
+- Both draw their frames on the app's main thread, so a busy app stops its animation and scrolling.

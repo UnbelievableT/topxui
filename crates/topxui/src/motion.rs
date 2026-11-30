@@ -87,6 +87,21 @@ impl Track {
         }
     }
 
+    /// Like [`Track::new`], released already moving at `velocity` units a second.
+    pub(crate) fn moving(
+        from: f32,
+        to: f32,
+        velocity: f32,
+        spring: Spring,
+        now: f64,
+        epsilon: f32,
+    ) -> Self {
+        Self {
+            v0: velocity as f64,
+            ..Self::new(from, to, spring, now, epsilon)
+        }
+    }
+
     pub(crate) fn value(&self, now: f64) -> f32 {
         let (x, _) = self
             .spring

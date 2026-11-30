@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
+use taffy::Overflow;
 use taffy::prelude::{
     AlignContent, AlignItems, Dimension, FlexDirection, FlexWrap, LengthPercentage,
     LengthPercentageAuto, Position, Rect as TRect, Size as TSize, Style,
@@ -13,6 +14,14 @@ use topxui_text::{Align, Family, TextStyle};
 pub type Key = Cow<'static, str>;
 
 pub(crate) type Handler<S> = Rc<dyn Fn(&mut S)>;
+pub(crate) type RowBuilder<S> = Rc<dyn Fn(usize) -> El<S>>;
+
+/// Rows built only where they can be seen: `count` rows of `row_height`, built by `row`.
+pub(crate) struct VirtualRows<S> {
+    pub(crate) count: usize,
+    pub(crate) row_height: f32,
+    pub(crate) row: RowBuilder<S>,
+}
 
 /// A box shadow, as CSS writes one.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -82,6 +91,8 @@ pub struct Look {
     pub backdrop_blur: f32,
     pub layer: bool,
     pub motion: Option<Spring>,
+    /// Scrolls its content vertically; the compositor moves it.
+    pub scroll_y: bool,
 }
 
 impl Default for Look {
@@ -97,6 +108,7 @@ impl Default for Look {
             backdrop_blur: 0.0,
             layer: false,
             motion: None,
+            scroll_y: false,
         }
     }
 }
@@ -113,6 +125,7 @@ pub struct El<S> {
     pub(crate) role: Option<&'static str>,
     pub(crate) text: Option<String>,
     pub(crate) text_style: TextOverrides,
+    pub(crate) virtual_rows: Option<VirtualRows<S>>,
 }
 
 /// Text settings an element passes down to the text inside it, as CSS inherits `font` and
@@ -174,7 +187,25 @@ pub fn el<S>() -> El<S> {
         role: None,
         text: None,
         text_style: TextOverrides::default(),
+        virtual_rows: None,
     }
+}
+
+/// A vertical list of `count` rows, each `row_height` tall, that builds only the rows near
+/// what can be seen. It scrolls like [`El::scroll_y`]; while the app thread builds rows that
+/// came into view, the compositor keeps scrolling through the rows already built.
+pub fn virtual_list<S>(
+    count: usize,
+    row_height: f32,
+    row: impl Fn(usize) -> El<S> + 'static,
+) -> El<S> {
+    let mut e = el().scroll_y();
+    e.virtual_rows = Some(VirtualRows {
+        count,
+        row_height,
+        row: Rc::new(row),
+    });
+    e
 }
 
 /// A run of text, set in the style it inherits unless told otherwise.
@@ -488,6 +519,16 @@ impl<S> El<S> {
     }
 
     /// Clips children to the element's rounded bounds (`overflow: hidden`).
+    /// Scrolls the content vertically within the element, clipped to its rounded bounds. The
+    /// compositor moves the content, so scrolling never waits for the app thread.
+    pub fn scroll_y(mut self) -> Self {
+        self.style.overflow.y = Overflow::Scroll;
+        self.style.overflow.x = Overflow::Hidden;
+        self.look.scroll_y = true;
+        self.look.clip = true;
+        self
+    }
+
     pub fn clip(mut self) -> Self {
         self.look.clip = true;
         self

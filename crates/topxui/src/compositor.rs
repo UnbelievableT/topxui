@@ -7,6 +7,8 @@ use topxui_render::{
 };
 use topxui_text::GlyphCache;
 
+use crate::scroll::{ScrollInput, Scrolling};
+
 use crate::element::Look;
 use crate::motion::{Spring, Track};
 use crate::tree::{NodeId, PaintNode, PaintTree};
@@ -53,6 +55,8 @@ pub struct Compositor {
     clear: Color,
     anims: HashMap<NodeId, NodeAnim>,
     glyphs: GlyphCache,
+    scrolling: Scrolling,
+    last_now: f64,
     dirty: bool,
 }
 
@@ -64,6 +68,8 @@ impl Compositor {
             clear,
             anims: HashMap::new(),
             glyphs: GlyphCache::new(),
+            scrolling: Scrolling::default(),
+            last_now: 0.0,
             dirty: true,
         }
     }
@@ -88,7 +94,20 @@ impl Compositor {
 
     /// Whether a frame has to be drawn: something changed or a spring is still moving.
     pub fn needs_frame(&self) -> bool {
-        self.dirty || !self.anims.is_empty()
+        self.dirty || !self.anims.is_empty() || self.scrolling.is_moving(self.last_now)
+    }
+
+    /// Scrolls the container under the event. The offsets reach the app thread through
+    /// [`Compositor::take_scroll_reports`].
+    pub fn scroll(&mut self, input: ScrollInput, now: f64) {
+        self.last_now = self.last_now.max(now);
+        self.scrolling.input(input, now);
+        self.dirty = true;
+    }
+
+    /// Offsets the compositor moved containers to since the last call, for the app thread.
+    pub fn take_scroll_reports(&mut self) -> Vec<(NodeId, f32)> {
+        self.scrolling.take_reports()
     }
 
     /// Takes a new build of the view. Elements with motion that changed start springs from
@@ -107,12 +126,22 @@ impl Compositor {
             }
         }
         self.anims = anims;
+        self.scrolling.commit(&paint);
         self.paint = paint;
         self.dirty = true;
     }
 
     /// Builds the layers to draw at `now`, and forgets springs that have settled.
     pub fn frame(&mut self, now: f64) -> Scene {
+        self.last_now = now;
+        self.scrolling.tick(now);
+        let offsets = self.scrolling.offsets(now);
+        let bars: HashMap<NodeId, f32> = self
+            .scrolling
+            .states
+            .iter()
+            .map(|(id, st)| (*id, st.bar(now)))
+            .collect();
         let size = self.paint.size;
         let (w, h) = (
             (size.w * self.scale).round() as u32,
@@ -127,10 +156,14 @@ impl Compositor {
             scale: self.scale,
             layers: vec![root],
             glyphs: &mut self.glyphs,
+            offsets: &offsets,
+            bars: &bars,
+            hits: Vec::new(),
         };
         if !self.paint.nodes.is_empty() {
             b.walk(0, Point::ZERO, 0, Point::ZERO, None);
         }
+        let hits = std::mem::take(&mut b.hits);
         let mut layers = b.layers;
         for i in (0..layers.len()).rev() {
             layers[i].version = version(&layers, i);
@@ -147,6 +180,7 @@ impl Compositor {
             }
         }
         self.anims.retain(|_, a| !a.is_empty());
+        self.scrolling.hits = hits;
         self.dirty = false;
         Scene {
             width: w.max(1),
@@ -232,6 +266,9 @@ struct Builder<'a> {
     scale: f32,
     layers: Vec<SceneLayer>,
     glyphs: &'a mut GlyphCache,
+    offsets: &'a HashMap<NodeId, f32>,
+    bars: &'a HashMap<NodeId, f32>,
+    hits: Vec<(NodeId, Rect)>,
 }
 
 impl Builder<'_> {
@@ -265,6 +302,27 @@ impl Builder<'_> {
         let fill = anim.map_or(look.fill, |a| shown_fill(a, look.fill, self.now));
         let at = Point::new(parent.x + v[X] + v[TX], parent.y + v[Y] + v[TY]);
         let rect = Rect::new(at.x, at.y, v[W], v[H]);
+        if let Some(c) = clip {
+            // Nothing of a node outside its clip shows, nor of its children unless they
+            // overflow it; scroll containers rely on this to draw only what can be seen.
+            let reach = look.shadows.iter().fold(rect, |b, sh| {
+                b.union(
+                    &rect
+                        .offset(sh.x, sh.y)
+                        .outset(sh.spread + 1.5 * sh.blur + 1.0),
+                )
+            });
+            let reach = reach
+                .translate(Point::new(-layer_origin.x, -layer_origin.y))
+                .scale(self.scale);
+            let overflows = node.children.iter().any(|&ch| {
+                let l = &paint.nodes[ch].local;
+                l.x < 0.0 || l.y < 0.0 || l.right() > rect.w || l.bottom() > rect.h
+            });
+            if reach.intersect(&c.rect).is_empty() && (!overflows || look.clip) {
+                return;
+            }
+        }
 
         let isolate = look.layer
             || v[OPACITY] < 1.0
@@ -386,10 +444,62 @@ impl Builder<'_> {
                 }
             }
         }
-        let parent = Point::new(rect.x, rect.y);
+        let offset = self.offsets.get(&node.id).copied().unwrap_or(0.0);
+        let parent = Point::new(rect.x, rect.y - offset);
+        if let (Some(_), Some(c)) = (node.scroll, inner) {
+            self.hits
+                .push((node.id, c.rect.scale(1.0 / s).translate(layer_origin)));
+        }
         for &c in &node.children {
             self.walk(c, parent, layer, layer_origin, inner);
         }
+        if let Some(extent) = node.scroll {
+            self.scroll_bar(node.id, rect, extent, offset, layer, layer_origin, inner);
+        }
+    }
+
+    /// The overlay scroll bar macOS shows while content moves, drawn by the compositor so it
+    /// follows the content without the app thread.
+    #[allow(clippy::too_many_arguments)]
+    fn scroll_bar(
+        &mut self,
+        id: NodeId,
+        rect: Rect,
+        extent: crate::tree::ScrollExtent,
+        offset: f32,
+        layer: usize,
+        layer_origin: Point,
+        clip: Option<RoundedRect>,
+    ) {
+        let alpha = self.bars.get(&id).copied().unwrap_or(0.0);
+        if alpha <= 0.0 || extent.max_y <= 0.0 {
+            return;
+        }
+        let view = extent.viewport.translate(rect.origin());
+        let content = view.h + extent.max_y;
+        let mut length = (view.h * view.h / content).max(24.0).min(view.h - 4.0);
+        let past = if offset < 0.0 {
+            -offset
+        } else {
+            (offset - extent.max_y).max(0.0)
+        };
+        length = (length - past).max(8.0);
+        let travel = view.h - 4.0 - length;
+        let y = view.y + 2.0 + travel * (offset / extent.max_y).clamp(0.0, 1.0);
+        let thumb = Rect::new(view.right() - 3.0 - 6.0, y, 6.0, length);
+        let s = self.scale;
+        let dev = snap(
+            thumb.translate(Point::new(-layer_origin.x, -layer_origin.y)),
+            s,
+        );
+        self.layers[layer].instances.push(
+            Instance::quad(
+                dev,
+                topxui_render::Corners::all(3.0 * s),
+                Fill::Solid(Color::BLACK.with_alpha(0.42 * alpha)),
+            )
+            .clipped(clip),
+        );
     }
 }
 
