@@ -22,6 +22,8 @@ pub(crate) enum ToCompositor {
         height: u32,
         scale: f32,
     },
+    /// Whether any part of the window can be seen; hidden windows get no drawable.
+    Visible(bool),
 }
 
 pub(crate) fn spawn_app<S, V>(
@@ -120,10 +122,11 @@ fn run_compositor(setup: SurfaceSetup, rx: Receiver<ToCompositor>) {
     let mut renderer = Renderer::new(&gpu.device, &gpu.queue, format);
     let start = Instant::now();
     let mut has_tree = false;
+    let mut visible = true;
 
     loop {
         let mut pending: Vec<ToCompositor> = Vec::new();
-        if !(has_tree && compositor.needs_frame()) {
+        if !(has_tree && visible && compositor.needs_frame()) {
             match rx.recv() {
                 Ok(m) => pending.push(m),
                 Err(_) => return,
@@ -149,9 +152,10 @@ fn run_compositor(setup: SurfaceSetup, rx: Receiver<ToCompositor>) {
                     }
                     compositor.set_scale(scale);
                 }
+                ToCompositor::Visible(v) => visible = v,
             }
         }
-        if !has_tree || !compositor.needs_frame() {
+        if !has_tree || !visible || !compositor.needs_frame() {
             continue;
         }
 
@@ -162,11 +166,12 @@ fn run_compositor(setup: SurfaceSetup, rx: Receiver<ToCompositor>) {
                 configure(width, height);
                 continue;
             }
-            _ => {
-                // Occluded or timed out: macOS gives no drawable to a window nobody can see.
-                std::thread::sleep(std::time::Duration::from_millis(100));
+            wgpu::CurrentSurfaceTexture::Occluded => {
+                // The window's delegate reports when it can be seen again.
+                visible = false;
                 continue;
             }
+            _ => continue,
         };
         let now = start.elapsed().as_secs_f64();
         let scene = compositor.frame(now);

@@ -5,9 +5,10 @@ use topxui::{Color, El, el, text};
 
 pub const BG: Color = Color::rgb8(0xfa, 0xf9, 0xf6);
 const INK: Color = Color::rgb8(0x1f, 0x1d, 0x1a);
-/// TopxAI Desktop's `SYSTEM_FONT` as it resolves on macOS.
-const SANS_CSS: &str =
-    "-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', system-ui, sans-serif";
+/// TopxAI Desktop's `SYSTEM_FONT` (`ui/desktop/src/utils/appearancePreferences.ts`).
+const SANS_CSS: &str = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', 'TopxAI Segoe Variable', 'Segoe UI', 'TopxAI PingFang', 'PingFang SC', 'Hiragino Sans GB', 'TopxAI YaHei', 'Microsoft YaHei', system-ui, sans-serif";
+/// The desktop's `TopxAI PingFang` faces (`ui/desktop/src/styles/main.css`).
+const PINGFANG_FACES: &str = "@font-face{font-family:'TopxAI PingFang';src:local('PingFang SC Light'),local('PingFangSC-Light');font-weight:1 349;unicode-range:U+2E80-2FDF,U+3000-303F,U+3040-30FF,U+3100-312F,U+3190-31FF,U+3400-4DBF,U+4E00-9FFF,U+F900-FAFF,U+FE30-FE4F,U+FF00-FFEF,U+20000-2FA1F}@font-face{font-family:'TopxAI PingFang';src:local('PingFang SC Regular'),local('PingFangSC-Regular');font-weight:350 499;unicode-range:U+2E80-2FDF,U+3000-303F,U+3040-30FF,U+3100-312F,U+3190-31FF,U+3400-4DBF,U+4E00-9FFF,U+F900-FAFF,U+FE30-FE4F,U+FF00-FFEF,U+20000-2FA1F}@font-face{font-family:'TopxAI PingFang';src:local('PingFang SC Medium'),local('PingFangSC-Medium');font-weight:500 599;unicode-range:U+2E80-2FDF,U+3000-303F,U+3040-30FF,U+3100-312F,U+3190-31FF,U+3400-4DBF,U+4E00-9FFF,U+F900-FAFF,U+FE30-FE4F,U+FF00-FFEF,U+20000-2FA1F}@font-face{font-family:'TopxAI PingFang';src:local('PingFang SC Semibold'),local('PingFangSC-Semibold');font-weight:600 1000;unicode-range:U+2E80-2FDF,U+3000-303F,U+3040-30FF,U+3100-312F,U+3190-31FF,U+3400-4DBF,U+4E00-9FFF,U+F900-FAFF,U+FE30-FE4F,U+FF00-FFEF,U+20000-2FA1F}";
 const MONO_CSS: &str = "'SF Mono', Menlo, monospace";
 pub const WIDTH: f32 = 640.0;
 
@@ -68,11 +69,33 @@ const LINES: &[Line] = &[
         true,
     ),
     line("Heading 16px semibold 标题", 16.0, 600.0, 24.0, false),
+    line(
+        "Control text 450 控件文字保持常规",
+        13.0,
+        450.0,
+        20.0,
+        false,
+    ),
+    line("Label 550 中文用中等字重", 13.0, 550.0, 20.0, false),
 ];
 
 /// `TEXT_SAMPLE=grid` sets one line per size and line height instead, for checking where
 /// baselines land.
 fn lines() -> Vec<Line> {
+    if std::env::var("TEXT_SAMPLE").as_deref() == Ok("weights") {
+        let weight = |w: f32| {
+            std::env::var(format!("TEXT_WEIGHT_{w}"))
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(w)
+        };
+        return [
+            300.0, 350.0, 400.0, 450.0, 500.0, 550.0, 600.0, 650.0, 700.0, 750.0, 800.0,
+        ]
+        .into_iter()
+        .map(|w| line("Weight Label Hamburgefonstiv", 13.0, weight(w), 20.0, false))
+        .collect();
+    }
     if std::env::var("TEXT_SAMPLE").as_deref() != Ok("grid") {
         return LINES.to_vec();
     }
@@ -134,6 +157,6 @@ pub fn html() -> String {
         ));
     }
     format!(
-        "<!doctype html><meta charset=utf-8><style>html,body{{margin:0;background:#faf9f6;color:#1f1d1a;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}}</style><body>\n{body}</body>\n"
+        "<!doctype html><meta charset=utf-8><style>{PINGFANG_FACES}html,body{{margin:0;background:#faf9f6;color:#1f1d1a;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}}</style><body>\n{body}</body>\n"
     )
 }

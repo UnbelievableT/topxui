@@ -1,8 +1,9 @@
 #!/bin/sh
 # Sets the text sample in topxui and in headless Chrome (the engine Electron runs), and
-# compares the two pixel by pixel. Usage: scripts/compare-text.sh [scale] [grid]
+# compares the two pixel by pixel. Usage: scripts/compare-text.sh [scale] [grid|weights]
 #   scale: device scale factor, 1 or 2 (default 2)
-#   grid:  one line per size and line height, for checking baselines
+#   grid:    one line per size and line height, for checking baselines
+#   weights: one line per weight, for checking the weight the system font takes
 # Writes target/text-sample/{sample.html,topxui.png,chrome.png,diff.png} and prints, for each
 # band of rows, the largest channel difference and how many pixels differ.
 set -eu

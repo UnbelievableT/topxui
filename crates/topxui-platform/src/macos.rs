@@ -10,9 +10,12 @@ use objc2::runtime::ProtocolObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSBackingStoreType,
-    NSEvent, NSMenu, NSMenuItem, NSResponder, NSView, NSWindow, NSWindowStyleMask,
+    NSEvent, NSMenu, NSMenuItem, NSResponder, NSView, NSWindow, NSWindowDelegate,
+    NSWindowOcclusionState, NSWindowStyleMask,
 };
-use objc2_foundation::{NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{
+    NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
+};
 use raw_window_handle::{
     AppKitDisplayHandle, AppKitWindowHandle, RawDisplayHandle, RawWindowHandle,
 };
@@ -137,6 +140,43 @@ define_class!(
     }
 );
 
+struct WindowIvars {
+    compositor: Sender<ToCompositor>,
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "TopxuiWindowDelegate"]
+    #[ivars = WindowIvars]
+    struct WindowDelegate;
+
+    unsafe impl NSObjectProtocol for WindowDelegate {}
+
+    unsafe impl NSWindowDelegate for WindowDelegate {
+        #[unsafe(method(windowDidChangeOcclusionState:))]
+        fn did_change_occlusion_state(&self, notification: &NSNotification) {
+            let Some(window) = notification
+                .object()
+                .and_then(|o| o.downcast::<NSWindow>().ok())
+            else {
+                return;
+            };
+            let visible = window
+                .occlusionState()
+                .contains(NSWindowOcclusionState::Visible);
+            let _ = self.ivars().compositor.send(ToCompositor::Visible(visible));
+        }
+    }
+);
+
+impl WindowDelegate {
+    fn new(mtm: MainThreadMarker, compositor: Sender<ToCompositor>) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(WindowIvars { compositor });
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
 impl AppDelegate {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(());
@@ -198,9 +238,12 @@ where
     let scale = window.backingScaleFactor() as f32;
 
     let (to_compositor, from_main) = channel();
+    let to_compositor_for_window = to_compositor.clone();
     let (to_app, _app_thread) = spawn_app(state, view, spec.size, to_compositor.clone());
     let content = TopxuiView::new(mtm, frame, to_app, to_compositor);
     window.setContentView(Some(&content));
+    let window_delegate = WindowDelegate::new(mtm, to_compositor_for_window);
+    window.setDelegate(Some(ProtocolObject::from_ref(&*window_delegate)));
 
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let handle = AppKitWindowHandle::new(NonNull::from(&*content).cast());

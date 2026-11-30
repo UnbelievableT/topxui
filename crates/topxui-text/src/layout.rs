@@ -275,6 +275,9 @@ impl TextSystem {
         if style.letter_spacing != 0.0 {
             b.push_default(StyleProperty::LetterSpacing(style.letter_spacing));
         }
+        if style.family == Family::Sans {
+            push_cjk_weight(&mut b, text, style.weight);
+        }
         let opsz = format!("\"opsz\" {}", style.size);
         b.push_default(StyleProperty::FontVariations(FontVariations::Source(
             Cow::Owned(opsz),
@@ -316,5 +319,47 @@ impl TextSystem {
         let mut shaped = self.shape(text, style);
         let (w, _) = shaped.measure(max_width);
         shaped.finish(max_width.unwrap_or(w))
+    }
+}
+
+/// The weight PingFang SC is set in for a requested weight, as TopxAI Desktop's
+/// `TopxAI PingFang` faces declare them (`ui/desktop/src/styles/main.css`): Regular runs to
+/// 499 and Medium to 599, so Chinese beside 450 Latin text stays Regular where plain CSS
+/// matching would take the next face up.
+fn cjk_weight(weight: f32) -> f32 {
+    match weight {
+        w if w < 350.0 => 300.0,
+        w if w < 500.0 => 400.0,
+        w if w < 600.0 => 500.0,
+        _ => 600.0,
+    }
+}
+
+/// The `unicode-range` of the desktop's `TopxAI PingFang` faces.
+fn is_cjk(c: char) -> bool {
+    matches!(c as u32,
+        0x2E80..=0x2FDF | 0x3000..=0x303F | 0x3040..=0x30FF | 0x3100..=0x312F | 0x3190..=0x31FF
+        | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFFEF
+        | 0x20000..=0x2FA1F)
+}
+
+fn push_cjk_weight(b: &mut parley::RangedBuilder<'_, ()>, text: &str, weight: f32) {
+    let stepped = cjk_weight(weight);
+    if stepped == weight {
+        return;
+    }
+    let mut start = None;
+    for (i, c) in text
+        .char_indices()
+        .chain(std::iter::once((text.len(), ' ')))
+    {
+        match (start, is_cjk(c) && i < text.len()) {
+            (None, true) => start = Some(i),
+            (Some(s), false) => {
+                b.push(StyleProperty::FontWeight(FontWeight::new(stepped)), s..i);
+                start = None;
+            }
+            _ => {}
+        }
     }
 }
